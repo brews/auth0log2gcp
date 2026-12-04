@@ -4,12 +4,14 @@
 [![Cargo Build & Test](https://github.com/brews/auth0log2gcp/actions/workflows/rust.yml/badge.svg)](https://github.com/brews/auth0log2gcp/actions/workflows/rust.yml)
 [![Container](https://github.com/brews/auth0log2gcp/actions/workflows/container.yml/badge.svg)](https://github.com/brews/auth0log2gcp/actions/workflows/container.yml)
 
-A simple webserver to stream Auth0 logs to Google Cloud (GCP).
+A small web server to quickly stream Auth0 logs to Google Cloud (GCP) logging service.
 
 > [!WARNING]
-> This program does not have features to securely run alone in a production environment.
+> This program does not have features to securely run alone in a production environment or exposed to the public internet. Be sure to take appropriate step to protect the server endpoint from unwanted traffic.
 
 ## Example
+
+The program is designed to quickly ingest logged events from Auth0 through a custom webhook hosted on Cloud Run, Kubernetes or a VM, but you can send your own requests locally for testing and development.
 
 First, lets generate an API key for this test
 
@@ -21,16 +23,14 @@ Start the server. Here we're using the container directly.
 
 ```shell
   docker run --rm  -p 127.0.0.1:8000:8000 \
-    -e AUTH0LOG2GCP_LOG_NAME="projects/dev-logging-service-20261127/logs/mylogid-123" \
+    -e AUTH0LOG2GCP_LOG_NAME="projects/my-gcp-project-123/logs/mylogid-123" \
     -e AUTH0LOG2GCP_APIKEY="${APIKEY}" \
     -e HOST="0.0.0.0" \
     -e PORT="8000" \
     auth0log2gcp:dev
 ```
 
-Note that we're passing the name of the log on GCP we'd like the program to send log entries to. This log must already exist, and the program must have permissions to write log entries.
-
-The program is disned to recieve logged events from Auth0 as a custom webhook, but you can send your own requests for testing and development like
+Note that we're passing the name of the GCP log we'd like the program to send log entries to. The GCP project must already exist and the program must have permissions to write log entries.
 
 ```shell
   curl "http://localhost:8000/logs" \
@@ -42,7 +42,10 @@ The program is disned to recieve logged events from Auth0 as a custom webhook, b
 > [!NOTE]
 > If you successfully POST logs entries but they do not appear in GCP logging, be sure that they are logging events that fall within your GCP log's *retention period* and do not have timestamps more than 24 hours into the future.
 
-The program also responds to `GET` requests to the `/ready` endpoint with status code 200 when ready to recieve requests.
+> [!TIP]
+> Rather than setting the API key directly, a more secure option is to guard the key in Google Secret Manager. The program can access it on startup by setting the secret's name to the `AUTH0LOG2GCP_APIKEY_SECRET` environment variable.
+
+The program also responds to `GET` requests to the `/ready` endpoint with status code 200 when ready to receive requests.
 
 ```shell
   curl -v "http://localhost:8000/ready"
@@ -50,7 +53,7 @@ The program also responds to `GET` requests to the `/ready` endpoint with status
 
 ## Installation
 
-auth0log2gcp is typically run from prebuilt container images.
+The program is typically run from prebuilt container images.
 
 ### Building from source
 
@@ -69,7 +72,7 @@ cargo run --locked
 
 ### Local container build
 
-With docker istalled and configured for your system, run
+With docker installed and configured for your system, run
 
 ```shell
   docker build -t auth0log2gcp:dev .
@@ -86,12 +89,12 @@ Configurations are set through environment variables.
 | `AUTH0LOG2GCP_LOG_NAME` | Required. GCP log resource to write incoming log entries to. e.g., `"projects/[PROJECT_ID]/logs/[LOG_ID]"`, `"organizations/[ORGANIZATION_ID]/logs/[LOG_ID]"`, or `"folders/[FOLDER_ID]/logs/[LOG_ID]"`. Where `[LOG_ID]` is URL encoded like `"projects/my-project-id/logs/syslog"` or `"organizations/123/logs/cloudaudit.googleapis.com%2Factivity"`.
 | `AUTH0LOG2GCP_APIKEY_SECRET` | Optional. GCP Secret Manager secret name from which to draw for an API key. For example, `"projects/PROJECT_ID/secrets/SECRET_ID/versions/latest"` If set, request headers under the "x-apikey" field will be checked for this key. If this and "apikey" are unset, no auth is used.
 | `AUTH0LOG2GCP_APIKEY` | Optional. Key to check for in request headers under the "x-apikey" field. No auth is used if this and `AUTH0LOG2GCP_APIKEY_SECRET` are unset.
-| `HOST`| Required. IPv4 or IPv6 address to listen for requests. E.g. "127.0.0.1" or "::1". |
-| `PORT`| Required. Port over which to listen for requests. E.g. "8000". |
+| `HOST`| Required. IPv4 or IPv6 address to listen for requests. E.g. `"127.0.0.1"` or `"::1"`. |
+| `PORT`| Required. Port over which to listen for requests. E.g. `"8000"`. |
 | `RUST_LOG` | Optional. Logging level, i.e., `"TRACE"`, `"DEBUG"`, `"INFO"`, `"WARN"`, `"ERROR"`. Default is `"INFO"`. |
 | `AUTH0LOG2GCP_DRYRUN` | Optional. Submit requests to log storage service backend in "dry run" mode. Requests will be submitted to the service but log entries will not be stored or persist. |
 
-You can also set options from the CLI. More information is available from `--help`, for example
+You can see additional options from the CLI. More information is available from `--help`, for example
 
 ```shell
 docker run --rm auth0log2gcp:dev --help
