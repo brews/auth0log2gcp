@@ -1,5 +1,9 @@
 # auth0log2gcp
 
+[![codecov](https://codecov.io/gh/brews/auth0log2gcp/graph/badge.svg?token=9KX1UHWC4Q)](https://codecov.io/gh/brews/auth0log2gcp)
+[![Cargo Build & Test](https://github.com/brews/auth0log2gcp/actions/workflows/rust.yml/badge.svg)](https://github.com/brews/auth0log2gcp/actions/workflows/rust.yml)
+[![Container](https://github.com/brews/auth0log2gcp/actions/workflows/container.yml/badge.svg)](https://github.com/brews/auth0log2gcp/actions/workflows/container.yml)
+
 A simple webserver to stream Auth0 logs to Google Cloud (GCP).
 
 > [!WARNING]
