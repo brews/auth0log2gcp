@@ -75,10 +75,8 @@ async fn main() -> anyhow::Result<()> {
             let secret_manager_client = SecretManagerService::builder().build().await?;
             let secret_key = access_apikey(secret_manager_client, &apikey_secret).await?;
             Some(Arc::new(secret_key))
-        } else if let Some(apikey) = args.apikey {
-            Some(Arc::new(apikey))
         } else {
-            None
+            args.apikey.map(Arc::new)
         }
     };
 
