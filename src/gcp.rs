@@ -24,7 +24,7 @@ impl From<ParsedLog> for LogEntry {
         let timestamp = match val.timestamp {
             Some(t) => {
                 // There is a timestamp, try to parse it into Google's WKT timestamp...
-                match Timestamp::try_from(t) {
+                match Timestamp::try_from(&t) {
                     Ok(wkt_timestamp) => Some(wkt_timestamp),
                     Err(e) => {
                         warn!(
@@ -183,7 +183,6 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use crate::core::JsonObject;
-    use chrono::{DateTime, TimeZone, Utc};
     use google_cloud_gax::response::Response;
     use google_cloud_gax::{error::rpc::Status, options::RequestOptions};
     use google_cloud_logging_v2::{
@@ -264,7 +263,7 @@ mod tests {
     #[test]
     fn test_label_added_for_unparsable_timestamp() {
         // Trying to come up with a datetime we can use in chrono but Google won't accept...
-        let dt: DateTime<Utc> = Utc.with_ymd_and_hms(99999, 1, 1, 0, 0, 0).unwrap();
+        let dt = String::from("99999-1-1T0:0:0Z");
 
         let input_parsed_log = ParsedLog {
             log_id: None,
