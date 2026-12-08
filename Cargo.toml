@@ -6,14 +6,13 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["json"] }
-chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dotenvy = "0.15.7"
 google-cloud-api = "1.8.0"
 google-cloud-gax = "1.15.0"
 google-cloud-logging-v2 = "1.15.0"
 google-cloud-secretmanager-v1 = "2.0.0"
-google-cloud-wkt = { version = "1.10.0", features = ["chrono"] }
+google-cloud-wkt = "1.10.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "net", "signal"] }

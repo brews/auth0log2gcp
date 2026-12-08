@@ -1,6 +1,4 @@
 //! Core data structures for parsed log entries. Incoming log entries should be parsed into these and outgoing log entries should be written to storage from these.
-use chrono::{DateTime, Utc};
-
 pub type JsonObject = serde_json::Map<String, serde_json::Value>;
 
 // TODO: Rename to ParsedLogEntries and ParsedLogEntry, as it's not the entire log we're working with, just individual events/records.
@@ -9,7 +7,7 @@ pub type JsonObject = serde_json::Map<String, serde_json::Value>;
 pub struct ParsedLog {
     pub log_id: Option<String>,
     pub log_type: Option<String>,
-    pub timestamp: Option<DateTime<Utc>>,
+    pub timestamp: Option<String>,
     pub payload: JsonObject,
 }
 

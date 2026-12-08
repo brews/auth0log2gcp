@@ -1,6 +1,5 @@
 //! Logic related to incoming Auth0 log event request to the web server and how that gets parsed into parsed log entries.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -71,7 +70,7 @@ fn parse_entry(payload: JsonObject) -> ParsedLog {
         log_type = d.log_type;
 
         if let Some(date_string) = d.date {
-            date = parse_from_date(&date_string);
+            date = Some(String::from(&date_string));
         } else {
             warn!("unable to find date record in raw log entry from which to create a timestamp");
         }
@@ -82,20 +81,6 @@ fn parse_entry(payload: JsonObject) -> ParsedLog {
         log_type,
         timestamp: date,
         payload: payload_copy,
-    }
-}
-
-/// Parse Auth0's ISO 8601 "date" field into a UTC datetime, if possible.
-/// Logs error message to WARN and returns `None` if unsuccessful, say if "date" is only a date and not a full date + time, or if the string is poorly formatted.
-fn parse_from_date(s: &str) -> Option<DateTime<Utc>> {
-    let parse_results = DateTime::parse_from_rfc3339(s);
-
-    match parse_results {
-        Ok(dt) => Some(dt.to_utc()),
-        Err(e) => {
-            warn!("Unable to parse {s} into timestamp because error {e}");
-            None
-        }
     }
 }
 
@@ -204,11 +189,7 @@ mod tests {
             ParsedLog {
                 log_type: Some(String::from("example_event")),
                 log_id: Some(String::from("example-log-id-12345")),
-                timestamp: Some(
-                    DateTime::parse_from_rfc3339("2025-06-03T19:08:26.548Z")
-                        .unwrap()
-                        .to_utc(),
-                ),
+                timestamp: Some(String::from("2025-06-03T19:08:26.548Z")),
                 payload: expected_json_array[0].as_object().unwrap().to_owned(),
             },
             ParsedLog {
@@ -251,20 +232,5 @@ mod tests {
         };
         let actual: LogRequest = serde_json::from_str(BAD_PAYLOAD).unwrap();
         assert_eq!(actual, expected)
-    }
-
-    #[test]
-    fn test_basic_parse_from_auth0_example_date() {
-        let input = "2024-01-15T10:30:00.000Z";
-        let expected = Some(DateTime::parse_from_rfc3339(&input).unwrap().to_utc());
-        let actual = parse_from_date(input);
-        assert_eq!(actual, expected)
-    }
-
-    #[test]
-    fn test_parse_from_date_iso8601_date() {
-        let input = "2022-09-27";
-        let actual = parse_from_date(input);
-        assert_eq!(actual, None)
     }
 }
