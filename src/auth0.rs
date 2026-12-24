@@ -29,7 +29,7 @@ impl IntoIterator for Auth0RequestJsonArray {
 }
 
 /// A single logged event within Auth0's JSON request.
-#[derive(Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Auth0RequestLogEntry(JsonObject);
 
 impl From<Auth0RequestLogEntry> for ParsedLog {

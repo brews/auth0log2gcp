@@ -2,7 +2,7 @@
 
 // It may not be worth having this extra layer of abstraction (service) here...
 
-use crate::core::ParsedLogs;
+use crate::core::{ParsedLog, ParsedLogs};
 use crate::gcp::Storage;
 
 /// Trait for thing that ingests raw log entries.
@@ -10,6 +10,11 @@ pub trait Ingester: Clone + Send + Sync + 'static {
     /// Ingest payload of raw logs.
     // implemented like this because needs to be async + Send...
     fn ingest<T: Into<ParsedLogs> + Send>(
+        &self,
+        payload: T,
+    ) -> impl Future<Output = Result<(), IngestError>> + Send;
+
+    fn ingest_entry<T: Into<ParsedLog> + Send>(
         &self,
         payload: T,
     ) -> impl Future<Output = Result<(), IngestError>> + Send;
@@ -44,6 +49,11 @@ impl Ingester for Service {
         self.storage.write(parsed_logs).await?;
         Ok(())
     }
+    async fn ingest_entry<T: Into<ParsedLog> + Send>(&self, payload: T) -> Result<(), IngestError> {
+        let parsed_entry: ParsedLog = payload.into();
+        self.storage.write(ParsedLogs(vec![parsed_entry])).await?;
+        Ok(())
+    }
 }
 
 /// Service for testing that always returns Err after ingesting logs.
@@ -57,6 +67,12 @@ impl Ingester for TestErrService {
     async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
         Err(self.0)
     }
+    async fn ingest_entry<T: Into<ParsedLog> + Send>(
+        &self,
+        _payload: T,
+    ) -> Result<(), IngestError> {
+        Err(self.0)
+    }
 }
 
 /// Service for testing that always returns Ok after ingesting logs.
@@ -68,6 +84,12 @@ pub struct TestOkService();
 impl Ingester for TestOkService {
     /// Ingest logs stream payload and always return Ok.
     async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
+        Ok(())
+    }
+    async fn ingest_entry<T: Into<ParsedLog> + Send>(
+        &self,
+        _payload: T,
+    ) -> Result<(), IngestError> {
         Ok(())
     }
 }
