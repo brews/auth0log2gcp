@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use anyhow::Context;
 use axum::{
     Json, Router,
-    body::{Body, Bytes},
+    body::Body,
     extract::{Request, State},
     http::StatusCode,
     middleware::{self, Next},
@@ -13,19 +13,18 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use google_cloud_pubsub::client::Publisher;
 use serde::{Deserialize, Deserializer};
-use serde_with::DeserializeAs;
-use serde_with::serde_as;
+use serde_with::{DeserializeAs, serde_as};
 use tokio::net::TcpListener;
 use tower_http::{timeout::TimeoutLayer, trace::TraceLayer};
-use tracing::{Level, Span, debug, error, info};
+use tracing::{Level, Span, debug, info};
 use uuid::Uuid;
 
 use crate::{
     auth0::Auth0RequestJsonArray,
-    service::{IngestError, Ingester},
+    service::{IngestError, Ingester, PersistError, persist},
 };
-use google_cloud_pubsub::{client::Publisher, model::Message};
 
 /// Setup Persist server router
 pub fn setup_persist_router(client: Publisher, apikey: Option<Arc<String>>) -> axum::Router {
@@ -70,53 +69,6 @@ async fn post_persist_logs(
 ) -> Result<StatusCode, PersistError> {
     persist(payload, client).await?;
     Ok(StatusCode::OK)
-}
-
-/// Persist the log events by publishing to Pub/Sub topic.
-async fn persist(
-    log_entries: Auth0RequestJsonArray,
-    client: Publisher,
-) -> Result<(), PersistError> {
-    let n = log_entries.0.len();
-
-    // Publish log entries in the same batch they arrived in.
-    let entries_bytes_result = Bytes::try_from(log_entries);
-    let entries_bytes = match entries_bytes_result {
-        Ok(b) => b,
-        Err(e) => {
-            // I don't think this should ever happen because it's from a string but just in case...
-            // In theory could happen if Serialize for the log entries type fails, or if it contains a map with non-string keys.
-            // Note we're also responding as though it's an internal error as this likely should have been caught when we first parsed the request.
-            error!("error" = ?e, "error serializing log entries into bytes for publication");
-            return Err(PersistError::Internal);
-        }
-    };
-
-    let message = Message::new().set_data(entries_bytes);
-    let publish_result = client.publish(message).await;
-    match publish_result {
-        Ok(_) => {
-            info!(n_entries = n, "published");
-            Ok(())
-        }
-        Err(e) => {
-            // Doesn't feel like the error types here are all the ways this could fail... https://docs.rs/google-cloud-pubsub/latest/google_cloud_pubsub/error/enum.PublishError.html
-            // Let's do what we can...
-            error!("error" = ?e, "error publishing log entries message");
-            Err(PersistError::StorageUnavailable)
-        }
-    }
-}
-
-/// Errors encountered while persisting log entries.
-///
-/// These allow the webserver to respond with a relevant status code without leaking internal implementation details.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PersistError {
-    /// Our application errored interally and was unable to recover.
-    Internal,
-    /// External storage errored or is unavailable.
-    StorageUnavailable,
 }
 
 impl IntoResponse for PersistError {
