@@ -1,5 +1,6 @@
 //! Logic related to incoming Auth0 log event request to the web server and how that gets parsed into parsed log entries.
 
+use axum::body::Bytes;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -10,8 +11,18 @@ use crate::core::{JsonObject, ParsedLog, ParsedLogs};
 /// Auth0 log streaming can stream log events to be in different formats. This is specifically the JSON-array flavor.
 ///
 /// This makes no assertions about how the objects *within* the array representing individual log entries are formatted, as long as they are valid JSON.
-#[derive(Deserialize, Debug)]
-pub struct Auth0RequestJsonArray(Vec<Auth0RequestLogEntry>);
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Auth0RequestJsonArray(pub Vec<Auth0RequestLogEntry>);
+
+// Needed to submit as pubsub message.
+impl TryFrom<Auth0RequestJsonArray> for Bytes {
+    type Error = serde_json::Error;
+
+    fn try_from(item: Auth0RequestJsonArray) -> Result<Self, Self::Error> {
+        let item_vec = serde_json::to_vec(&item)?;
+        Ok(Bytes::from(item_vec))
+    }
+}
 
 impl From<Auth0RequestJsonArray> for ParsedLogs {
     fn from(item: Auth0RequestJsonArray) -> Self {

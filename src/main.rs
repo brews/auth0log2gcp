@@ -150,13 +150,13 @@ async fn main() -> anyhow::Result<()> {
 //
 // - This is an ingestion layer. It should try to tolerate additions, deletions, missing fields and schema changes without breaking and silently dropping logs.
 //
-// - Parse each event into `serde_json::Value`. Or a struct with optional fields (more rigid option). Preserve the original JSON paylod.
+// - Parse each log entry into `serde_json::Value`. Or a struct with optional fields (more rigid option). Preserve the original JSON paylod.
 //
-// - Extract only what's needed for routing and indexing: event_id, timestamp, event type. Leave the rest.
+// - Extract only what's needed for routing and indexing: log_id, timestamp, log entry type. Leave the rest.
 //
-// - Prefer to validate more strictly in downstream parsers for specific fields and event types.
+// - Prefer to validate more strictly in downstream parsers for specific fields and log entry types.
 //
-// - Valid JSON but unexpected or unfamiliar events should persist witha "parse/validation issue" marker (label?) or sent to a dead-letter path.
+// - Valid JSON but unexpected or unfamiliar log entrys should persist witha "parse/validation issue" marker (label?) or sent to a dead-letter path.
 //   It should not be discarded. Alternatively, make a deliberate choice to persist and acknowledge or return an error. Guard against persistent retry loops.
 //
 // - Malformed JSON should be rejected immediately.
@@ -165,9 +165,11 @@ async fn main() -> anyhow::Result<()> {
 //
 // - Aim to be fast, small, typed, as needed but without brittle ingestion.
 //
-// - Only return 2xx after requests, events have been sucessfully persisted. Don't return a successfull status if the event might not persist!
+// - Only return 2xx after requests, log entrys have been sucessfully persisted. Don't return a successfull status if the log entry might not persist!
 //
-// - Don't assume only-once events. Assume at-least-once events. Use "log_id" to deduplicate. Sounds like Google Logging Service will handle this.
+// - Don't assume exactly-one log entries. Assume at-least-once entries. Use "log_id" to deduplicate. Sounds like Google Logging Service will handle this (it uses timestamp + insert_id).
 //
-// - Significant process and routing to final destination can happen async after the event has been initially persisted/ingested successfully.
-//   In that case we validate and ship incoming log events to pub/sub (a buffer), then pub/sub sends it to a parser which ingests it to Google Logging Service.
+// - Significant process and routing to final destination can happen async after the entry has been initially persisted/ingested successfully.
+//   In that case we validate and ship incoming log entries to pub/sub (a buffer), then pub/sub sends it to a parser which ingests it to Google Logging Service.
+//
+// - Log entries will be recieved in batches. Those are the batches in wich they will be persisted and parsed. The batch is ingested, rejected, parsed as a single entity.
