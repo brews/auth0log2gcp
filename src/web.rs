@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use anyhow::Context;
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Request, State},
     http::StatusCode,
     middleware::{self, Next},
@@ -22,7 +22,7 @@ use tracing::{Level, Span, debug, error, info};
 use uuid::Uuid;
 
 use crate::{
-    auth0::{Auth0RequestJsonArray, Auth0RequestLogEntry},
+    auth0::Auth0RequestJsonArray,
     service::{IngestError, Ingester},
 };
 use google_cloud_pubsub::{client::Publisher, model::Message};
@@ -72,57 +72,40 @@ async fn post_persist_logs(
     Ok(StatusCode::OK)
 }
 
-/// Persist the log events, publishing to Pub/Sub topic.
+/// Persist the log events by publishing to Pub/Sub topic.
 async fn persist(
     log_entries: Auth0RequestJsonArray,
     client: Publisher,
 ) -> Result<(), PersistError> {
-    for event in log_entries.into_iter() {
-        let event_string_result = serde_json::to_string(&event);
-        let event_string = match event_string_result {
-            Ok(s) => s,
-            Err(e) => {
-                // I don't think this should ever happen because it's from a string but just in case...
-                // Note we're also responding as though it's an internal error as this should have been caught when we first parsed the request.
-                error!("error" = ?e, "event" = ?event, "error serializing JSON log event into string");
-                return Err(PersistError::Internal);
-            }
-        };
+    let n = log_entries.0.len();
 
-        let message = Message::new().set_data(event_string);
-        let publish_result = client.publish(message).await;
-        match publish_result {
-            Ok(_) => {}
-            Err(e) => {
-                // Doesn't feel like the error types here are all the ways this could fail... https://docs.rs/google-cloud-pubsub/latest/google_cloud_pubsub/error/enum.PublishError.html
-                // Let's do what we can...
-                error!("error" = ?e, "error submitting log entry message to pubsub");
-                return Err(PersistError::StorageUnavailable);
-            }
+    // Publish log entries in the same batch they arrived in.
+    let entries_bytes_result = Bytes::try_from(log_entries);
+    let entries_bytes = match entries_bytes_result {
+        Ok(b) => b,
+        Err(e) => {
+            // I don't think this should ever happen because it's from a string but just in case...
+            // In theory could happen if Serialize for the log entries type fails, or if it contains a map with non-string keys.
+            // Note we're also responding as though it's an internal error as this likely should have been caught when we first parsed the request.
+            error!("error" = ?e, "error serializing log entries into bytes for publication");
+            return Err(PersistError::Internal);
+        }
+    };
+
+    let message = Message::new().set_data(entries_bytes);
+    let publish_result = client.publish(message).await;
+    match publish_result {
+        Ok(_) => {
+            info!(n_entries = n, "published");
+            Ok(())
+        }
+        Err(e) => {
+            // Doesn't feel like the error types here are all the ways this could fail... https://docs.rs/google-cloud-pubsub/latest/google_cloud_pubsub/error/enum.PublishError.html
+            // Let's do what we can...
+            error!("error" = ?e, "error publishing log entries message");
+            Err(PersistError::StorageUnavailable)
         }
     }
-    // // Spawn one task for every event entry in the payload to submit it to pubsub concurrently...
-    // let publish_handlers = payload.0
-    //     .iter()
-    //     .map(|event| tokio::spawn({
-    //         let message = Message::new().set_data(event);
-    //         publisher.publish(message)
-    //     })
-    //     ).collect();
-
-    // // ... handle the result of each submit request in case one fails. If one fails, then we're telling the client the entire request is a failure
-    // // Might do debug logging or let client know if there is some backoff or error from pubsub service on any of these messages so it retries.
-    // for task in publish_handlers {
-    //     match task.await{
-    //         Ok(o) => todo!("handle successfull response from server, this might not mean successful publication!")
-    //         Err(e) => todo!("handle error response from server")
-    //     }
-    // }
-
-    // let message = Message::new().set_data("Hello, World!");
-    // let message_id = publisher.publish(message).await?;
-
-    Ok(())
 }
 
 /// Errors encountered while persisting log entries.
@@ -230,7 +213,7 @@ async fn post_parse_log(
     State(service): State<Arc<impl Ingester>>,
     Json(payload): Json<PubSubRequest>,
 ) -> Result<StatusCode, IngestError> {
-    service.ingest_entry(payload.message.data).await?;
+    service.ingest(payload.message.data).await?;
     Ok(StatusCode::OK)
 }
 
@@ -244,19 +227,19 @@ struct PubSubRequest {
 #[serde_as]
 #[derive(Deserialize)]
 struct PubSubMessage {
-    #[serde_as(as = "Base64JsonObject")]
-    data: Auth0RequestLogEntry,
+    #[serde_as(as = "Base64Json")]
+    data: Auth0RequestJsonArray,
 }
 
 // /// A single logged event within Auth0's JSON request.
 // pub struct PubSubRequestAuth0LogEntry(JsonObject);
 
-/// PubSub message data will send JSON Objects encoded in Base64. This struct helpt to deserialize/decode them to UTF-8 ``JsonObject``.
-struct Base64JsonObject;
+/// PubSub message data will send JSON Objects encoded in Base64. This struct helps to deserialize/decode them to UTF-8 ``JsonObject``.
+struct Base64Json;
 
 // Wouldn't need to do this if the data was serde_json::Value, but it needs to be JSON objects to be put into logging service entry data payload.
-impl<'de> DeserializeAs<'de, Auth0RequestLogEntry> for Base64JsonObject {
-    fn deserialize_as<D>(deserializer: D) -> Result<Auth0RequestLogEntry, D::Error>
+impl<'de> DeserializeAs<'de, Auth0RequestJsonArray> for Base64Json {
+    fn deserialize_as<D>(deserializer: D) -> Result<Auth0RequestJsonArray, D::Error>
     where
         D: Deserializer<'de>,
     {
