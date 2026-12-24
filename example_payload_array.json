@@ -1,0 +1,42 @@
+[
+{
+  "log_id": "example-log-id-12345",
+  "data": {
+    "date": "2025-06-03T19:08:26.548Z",
+    "type": "example_event",
+    "description": "Example event description",
+    "client_id": "client-123",
+    "client_name": "Example Client",
+    "ip": "54.184.241.96",
+    "details": {
+      "first_name": "SqTlFHcvV03gCbGp",
+      "last_name": "lMsS7Bb5cAAgLQir",
+      "email": "t9mOdxXq2SLwmooc",
+      "phone": "zOR7NuzV9yBZTDzG",
+      "address": "NEz4TJVhfTy6i91R",
+      "username": "J3i7IJgrKkI2Carf"
+    }
+  }
+},
+{
+  "log_id": "example-log-id-12345",
+  "data": {
+    "date": "2025-06-03T19:08:26.548Z",
+    "type": "example_event",
+    "description": "Example event description",
+    "client_id": "client-123",
+    "client_name": "Example Client",
+    "user_id": "user-456",
+    "ip": "54.184.241.96",
+    "log_id": "log-789",
+    "details": {
+      "first_name": "OptXEQtej8QbbDfW",
+      "last_name": "n6GR8gELuRaakMkX",
+      "email": "wZLJ4mDGNz3gupUZ",
+      "phone": "zOR7NuzV9yBZTDzG",
+      "address": "NEz4TJVhfTy6i91R",
+      "username": "c8a5BTwo2Iq2aXin"
+    }
+  }
+}
+]
