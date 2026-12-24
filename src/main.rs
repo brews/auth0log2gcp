@@ -8,15 +8,16 @@ mod web;
 
 use std::{sync::Arc, time::Duration};
 
-use crate::cli::Cli;
+use crate::cli::{Cli, Commands};
 use crate::gcp::Storage;
 use crate::google_secret_manager::access_apikey;
 use crate::service::Service;
-use crate::web::HttpServer;
+use crate::web::{HttpParseServer, HttpServer, setup_persist_router};
 
 use clap::Parser;
 use google_cloud_gax::retry_policy::{Aip194Strict, RetryPolicyExt};
 use google_cloud_logging_v2::client::LoggingServiceV2;
+use google_cloud_pubsub::client::Publisher;
 use google_cloud_secretmanager_v1::client::SecretManagerService;
 use tracing::info;
 use tracing::level_filters::LevelFilter;
@@ -46,43 +47,101 @@ async fn main() -> anyhow::Result<()> {
 
     info!("starting server");
 
-    // Setup access to log storage in GCP, building client with bounded retry policy.
-    // Keeping the retry policy terser than usual (15s with 5 retries) because Auth0 says it's looking
-    // for the endpoint to respond in <5s.
-    // If more time is needed then we should send log entries to Pub/Sub before heavy parsing and sending to Logging Service...
-    let client = LoggingServiceV2::builder()
-        .with_retry_policy(
-            Aip194Strict
-                .with_attempt_limit(3)
-                .with_time_limit(Duration::from_secs(5)),
-        )
-        .build()
-        .await?;
-    // TODO: Add an option for running with offline storage, just print to info -- helps with dev.
-    let storage = Storage::new(client, args.log_name, args.dry_run);
-    // Attach log storage to services used by the HTTP server.
-    // Services is Arc because this the backend/state with which Axum copies references to on every request.
-    let service = Arc::new(Service { storage });
+    match args.command {
+        Some(subcommand) => match subcommand {
+            Commands::Intake(subcommand_args) => {
+                let pubsub_client = Publisher::builder(subcommand_args.topic_name)
+                    .with_retry_policy(
+                        Aip194Strict
+                            .with_attempt_limit(3)
+                            .with_time_limit(Duration::from_secs(5)),
+                    )
+                    .build()
+                    .await?;
 
-    // Collect any API keys we're using to check requests auth.
-    assert!(
-        args.apikey.is_none() || args.apikey_secret.is_none(),
-        "found two sources for API key and this should be impossible"
-    );
-    let apikey: Option<Arc<String>> = {
-        if let Some(apikey_secret) = args.apikey_secret {
-            // If we need to get the key from Secret Manager...
-            let secret_manager_client = SecretManagerService::builder().build().await?;
-            let secret_key = access_apikey(secret_manager_client, &apikey_secret).await?;
-            Some(Arc::new(secret_key))
-        } else {
-            args.apikey.map(Arc::new)
+                // Collect any API keys we're using to check requests auth.
+                assert!(
+                    subcommand_args.apikey.is_none() || subcommand_args.apikey_secret.is_none(),
+                    "found two sources for API key and this should be impossible"
+                );
+                let apikey: Option<Arc<String>> = {
+                    if let Some(apikey_secret) = subcommand_args.apikey_secret {
+                        // If we need to get the key from Secret Manager...
+                        let secret_manager_client = SecretManagerService::builder().build().await?;
+                        let secret_key =
+                            access_apikey(secret_manager_client, &apikey_secret).await?;
+                        Some(Arc::new(secret_key))
+                    } else {
+                        subcommand_args.apikey.map(Arc::new)
+                    }
+                };
+
+                let app = setup_persist_router(pubsub_client, apikey);
+                let port = args.port;
+                let host = args.host;
+                let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
+                axum::serve(listener, app).await?;
+                Ok(())
+            }
+            Commands::Parse(_subcommand_args) => {
+                // Setup access to log storage in GCP, building client with bounded retry policy.
+                let logging_client = LoggingServiceV2::builder()
+                    .with_retry_policy(Aip194Strict)
+                    .build()
+                    .await?;
+
+                // Attach log storage to services used by the HTTP server.
+                let storage = Storage::new(logging_client, args.log_name, args.dry_run);
+                // Services is Arc because this the backend/state with which Axum copies references to on every request.
+                let service = Arc::new(Service { storage });
+
+                // Setup the front-facing webserver and run it.
+                let server = HttpParseServer::new(service, args.host, args.port).await?;
+                server.run().await
+            }
+        },
+        None => {
+            // If no sub command is used.
+
+            // Setup access to log storage in GCP, building client with bounded retry policy.
+            // Keeping the retry policy terser than usual (15s with 5 retries) because Auth0 says it's looking
+            // for the endpoint to respond in <5s.
+            // If more time is needed then we should send log entries to Pub/Sub before heavy parsing and sending to Logging Service...
+            let client = LoggingServiceV2::builder()
+                .with_retry_policy(
+                    Aip194Strict
+                        .with_attempt_limit(3)
+                        .with_time_limit(Duration::from_secs(5)),
+                )
+                .build()
+                .await?;
+            // TODO: Add an option for running with offline storage, just print to info -- helps with dev.
+            let storage = Storage::new(client, args.log_name, args.dry_run);
+            // Attach log storage to services used by the HTTP server.
+            // Services is Arc because this the backend/state with which Axum copies references to on every request.
+            let service = Arc::new(Service { storage });
+
+            // Collect any API keys we're using to check requests auth.
+            assert!(
+                args.apikey.is_none() || args.apikey_secret.is_none(),
+                "found two sources for API key and this should be impossible"
+            );
+            let apikey: Option<Arc<String>> = {
+                if let Some(apikey_secret) = args.apikey_secret {
+                    // If we need to get the key from Secret Manager...
+                    let secret_manager_client = SecretManagerService::builder().build().await?;
+                    let secret_key = access_apikey(secret_manager_client, &apikey_secret).await?;
+                    Some(Arc::new(secret_key))
+                } else {
+                    args.apikey.map(Arc::new)
+                }
+            };
+
+            // Setup the front-facing webserver and run it.
+            let server = HttpServer::new(service, args.host, args.port, apikey).await?;
+            server.run().await
         }
-    };
-
-    // Setup the front-facing webserver and run it.
-    let server = HttpServer::new(service, args.host, args.port, apikey).await?;
-    server.run().await
+    }
 }
 
 // Notes on general design:
