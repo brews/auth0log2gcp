@@ -1,4 +1,8 @@
 //! Web server logic.
+mod auth;
+pub mod parse;
+pub mod persist;
+mod signal;
 
 use std::{sync::Arc, time::Duration};
 
@@ -8,212 +12,21 @@ use axum::{
     body::Body,
     extract::{Request, State},
     http::StatusCode,
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
+    middleware::{self},
+    response::Response,
     routing::{get, post},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use google_cloud_pubsub::client::Publisher;
-use serde::{Deserialize, Deserializer};
-use serde_with::{DeserializeAs, serde_as};
 use tokio::net::TcpListener;
 use tower_http::{timeout::TimeoutLayer, trace::TraceLayer};
-use tracing::{Level, Span, debug, info};
+use tracing::{Level, Span, info};
 use uuid::Uuid;
 
 use crate::{
     auth0::Auth0RequestJsonArray,
-    service::{IngestError, Ingester, PersistError, persist},
+    service::{IngestError, Ingester},
+    web::auth::auth,
+    web::signal::shutdown_signal,
 };
-
-/// Setup Persist server router
-pub fn setup_persist_router(client: Publisher, apikey: Option<Arc<String>>) -> axum::Router {
-    Router::new()
-        .route("/logs", post(post_persist_logs))
-        .layer(middleware::from_fn_with_state(apikey, auth))
-        .layer(
-            // Adds a tracing layer so logged messages include a unique "request ID", also logs and times all server responses.
-            TraceLayer::new_for_http()
-                .make_span_with(|request: &Request<Body>| {
-                    let request_id = Uuid::new_v4();
-
-                    tracing::span!(
-                        Level::INFO,
-                        "http_request",
-                        method = %request.method(),
-                        uri = %request.uri(),
-                        request_id = %request_id,
-                    )
-                })
-                .on_request(|_request: &Request<_>, _span: &Span| {
-                    tracing::debug!("started processing request")
-                })
-                .on_response(|response: &Response, latency: Duration, _span: &Span| {
-                    tracing::info!(
-                        status=%response.status(),
-                        latency_ms=latency.as_millis(),
-                    )
-                }),
-        )
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            Duration::from_secs(30),
-        ))
-        .with_state(client)
-}
-
-/// Handler for POST requests with JSON payload giving logging events to be persisted.
-async fn post_persist_logs(
-    State(client): State<Publisher>,
-    Json(payload): Json<Auth0RequestJsonArray>,
-) -> Result<StatusCode, PersistError> {
-    persist(payload, client).await?;
-    Ok(StatusCode::OK)
-}
-
-impl IntoResponse for PersistError {
-    fn into_response(self) -> Response {
-        let status_code = match self {
-            PersistError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-            PersistError::StorageUnavailable => StatusCode::SERVICE_UNAVAILABLE,
-        };
-        status_code.into_response()
-    }
-}
-
-/// Application web server.
-pub struct HttpParseServer {
-    router: axum::Router,
-    listener: TcpListener,
-}
-
-impl HttpParseServer {
-    /// Construct HttpServer.
-    ///
-    /// # Panics
-    /// This will panic if it is unable to format `host` and `port` into a valid network address, or if it is unable to bind to the address when called.
-    pub async fn new(
-        service: Arc<impl Ingester>,
-        host: String,
-        port: String,
-    ) -> anyhow::Result<Self> {
-        // TODO: `server_url` is more of an address spec. Should make it impossible to make a bad address spec.
-        let server_url = format!("{host}:{port}");
-        // TODO: Change method name or maybe *bind* the server to the address when it will be run. This is a bit heavier than just setting the configurations for everything.
-        let listener = tokio::net::TcpListener::bind(server_url)
-            .await
-            .context("Could not bind server to the address and port")?;
-
-        Ok(Self {
-            router: setup_parse_router(service),
-            listener,
-        })
-    }
-
-    /// Run the web server.
-    ///
-    /// # Panics
-    /// This will panic if unable to listen/serve network traffic with the given server configuration, or handle shutdown requests gracefully.
-    pub async fn run(self) -> anyhow::Result<()> {
-        info!("listening on {}", self.listener.local_addr().unwrap());
-        axum::serve(self.listener, self.router)
-            .with_graceful_shutdown(shutdown_signal())
-            .await
-            .context("error from running server")?;
-        Ok(())
-    }
-}
-
-/// Assemble parser web server router from various middle layers and endpoint handles.
-fn setup_parse_router(service: Arc<impl Ingester>) -> axum::Router {
-    // Keeping this as a separate function to make testing easier.
-    Router::new()
-        .route("/parse_log", post(post_parse_log))
-        .layer(
-            // Adds a tracing layer so logged messages include a unique "request ID", also logs and times all server responses.
-            TraceLayer::new_for_http()
-                .make_span_with(|request: &Request<Body>| {
-                    let request_id = Uuid::new_v4();
-
-                    tracing::span!(
-                        Level::TRACE,
-                        "http_request",
-                        method = %request.method(),
-                        uri = %request.uri(),
-                        request_id = %request_id,
-                    )
-                })
-                .on_request(|_request: &Request<_>, _span: &Span| {
-                    tracing::debug!("started processing request")
-                })
-                .on_response(|response: &Response, latency: Duration, _span: &Span| {
-                    tracing::info!(
-                        status=%response.status(),
-                        latency_ms=latency.as_millis(),
-                    )
-                }),
-        )
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            Duration::from_secs(30),
-        ))
-        .with_state(service)
-}
-
-/// Handler for POST requests with JSON payload giving logging events to be digested.
-async fn post_parse_log(
-    State(service): State<Arc<impl Ingester>>,
-    Json(payload): Json<PubSubRequest>,
-) -> Result<StatusCode, IngestError> {
-    service.ingest(payload.message.data).await?;
-    Ok(StatusCode::OK)
-}
-
-/// Request body recieved from PubSub subscription.
-#[derive(Deserialize)]
-struct PubSubRequest {
-    message: PubSubMessage,
-}
-
-/// Data (base64 encoded) and metadata we expect in pubsub messages. Only the encoded data is needed here.
-#[serde_as]
-#[derive(Deserialize)]
-struct PubSubMessage {
-    #[serde_as(as = "Base64Json")]
-    data: Auth0RequestJsonArray,
-}
-
-// /// A single logged event within Auth0's JSON request.
-// pub struct PubSubRequestAuth0LogEntry(JsonObject);
-
-/// PubSub message data will send JSON Objects encoded in Base64. This struct helps to deserialize/decode them to UTF-8 ``JsonObject``.
-struct Base64Json;
-
-// Wouldn't need to do this if the data was serde_json::Value, but it needs to be JSON objects to be put into logging service entry data payload.
-impl<'de> DeserializeAs<'de, Auth0RequestJsonArray> for Base64Json {
-    fn deserialize_as<D>(deserializer: D) -> Result<Auth0RequestJsonArray, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let encoded = String::deserialize(deserializer)?;
-        let bytes = STANDARD.decode(encoded).map_err(serde::de::Error::custom)?;
-
-        serde_json::from_slice(&bytes).map_err(serde::de::Error::custom)
-    }
-}
-
-/// Converts error into appropriate status code and HTTP response.
-impl IntoResponse for IngestError {
-    fn into_response(self) -> Response {
-        let status_code = match self {
-            IngestError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-            IngestError::StorageUnavailable => StatusCode::SERVICE_UNAVAILABLE,
-            IngestError::StorageExhausted => StatusCode::TOO_MANY_REQUESTS,
-            IngestError::StorageTimeout => StatusCode::GATEWAY_TIMEOUT,
-        };
-        status_code.into_response()
-    }
-}
 
 /// Application web server.
 pub struct HttpServer {
@@ -325,65 +138,6 @@ async fn post_logs(
 /// Handler for GET "ready" requests, checking when the application is ready to serve traffic.
 async fn get_ready() -> StatusCode {
     StatusCode::OK
-}
-
-/// Middleware to screen access to routes based on key in authorization header.
-async fn auth(
-    State(apikey): State<Option<Arc<String>>>,
-    req: Request,
-    next: Next,
-) -> Result<Response, StatusCode> {
-    // Get apikey from app state, return early if None, because then app isn't doing auth.
-    let stored_apikey = match apikey.as_ref() {
-        Some(k) => k.as_str(),
-        None => {
-            debug!("no apikey set, skipping request auth check");
-            return Ok(next.run(req).await);
-        }
-    };
-
-    // Get api key from request header, or bounce as unauthorized.
-    let auth_header = req
-        .headers()
-        .get("x-apikey")
-        .and_then(|header| header.to_str().ok());
-    let auth_header = if let Some(auth_header) = auth_header {
-        auth_header
-    } else {
-        return Err(StatusCode::UNAUTHORIZED);
-    };
-
-    // Check request header against valid key.
-    if auth_header == stored_apikey {
-        Ok(next.run(req).await)
-    } else {
-        Err(StatusCode::UNAUTHORIZED)
-    }
-}
-
-/// Hook so server can gracefully handle shutdown signals.
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install terminate signal handler")
-            .recv()
-            .await;
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
 }
 
 #[cfg(test)]

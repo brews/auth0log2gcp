@@ -11,8 +11,8 @@ use std::{sync::Arc, time::Duration};
 use crate::cli::{Cli, Commands};
 use crate::gcp::Storage;
 use crate::google_secret_manager::access_apikey;
-use crate::service::Service;
-use crate::web::{HttpParseServer, HttpServer, setup_persist_router};
+use crate::service::{PubSubService, Service};
+use crate::web::{HttpServer, parse::HttpParseServer, persist::setup_persist_router};
 
 use clap::Parser;
 use google_cloud_gax::retry_policy::{Aip194Strict, RetryPolicyExt};
@@ -50,7 +50,7 @@ async fn main() -> anyhow::Result<()> {
     match args.command {
         Some(subcommand) => match subcommand {
             Commands::Intake(subcommand_args) => {
-                let pubsub_client = Publisher::builder(subcommand_args.topic_name)
+                let client = Publisher::builder(subcommand_args.topic_name)
                     .with_retry_policy(
                         Aip194Strict
                             .with_attempt_limit(3)
@@ -58,6 +58,8 @@ async fn main() -> anyhow::Result<()> {
                     )
                     .build()
                     .await?;
+
+                let service = Arc::new(PubSubService { client });
 
                 // Collect any API keys we're using to check requests auth.
                 assert!(
@@ -76,7 +78,7 @@ async fn main() -> anyhow::Result<()> {
                     }
                 };
 
-                let app = setup_persist_router(pubsub_client, apikey);
+                let app = setup_persist_router(service, apikey);
                 let port = args.port;
                 let host = args.host;
                 let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;

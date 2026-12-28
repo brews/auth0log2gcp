@@ -11,7 +11,7 @@ use crate::core::{JsonObject, ParsedLog, ParsedLogs};
 /// Auth0 log streaming can stream log events to be in different formats. This is specifically the JSON-array flavor.
 ///
 /// This makes no assertions about how the objects *within* the array representing individual log entries are formatted, as long as they are valid JSON.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
 pub struct Auth0RequestJsonArray(pub Vec<Auth0RequestLogEntry>);
 
 // Needed to submit as pubsub message.
@@ -40,7 +40,7 @@ impl IntoIterator for Auth0RequestJsonArray {
 }
 
 /// A single logged event within Auth0's JSON request.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
 pub struct Auth0RequestLogEntry(JsonObject);
 
 impl From<Auth0RequestLogEntry> for ParsedLog {
