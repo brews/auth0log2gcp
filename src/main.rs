@@ -2,6 +2,7 @@ mod auth0;
 mod cli;
 mod core;
 mod gcp;
+mod google_pubsub;
 mod google_secret_manager;
 mod service;
 mod web;
@@ -10,8 +11,9 @@ use std::{sync::Arc, time::Duration};
 
 use crate::cli::{Cli, Commands};
 use crate::gcp::Storage;
+use crate::google_pubsub::PubSubService;
 use crate::google_secret_manager::access_apikey;
-use crate::service::{PubSubService, Service};
+use crate::service::Service;
 use crate::web::{HttpServer, parse::HttpParseServer, persist::setup_persist_router};
 
 use clap::Parser;
