@@ -7,19 +7,19 @@ use crate::core::ParsedLogs;
 use crate::gcp::Storage;
 
 /// Thing that persists raw log entries to some external service, storage, or buffer.
-pub trait Persister: Clone + Send + Sync + 'static {
+pub trait Intaker: Clone + Send + Sync + 'static {
     /// Persist payload of raw logs.
     fn persist(
         &self,
         log_entries: Auth0RequestJsonArray,
-    ) -> impl Future<Output = Result<(), PersistError>> + Send;
+    ) -> impl Future<Output = Result<(), IntakeError>> + Send;
 }
 
 /// Errors encountered while persisting log entries.
 ///
 /// These allow the webserver to respond with a relevant status code without leaking internal implementation details.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PersistError {
+pub enum IntakeError {
     /// Our application errored interally and was unable to recover.
     Internal,
     /// External storage errored or is unavailable.

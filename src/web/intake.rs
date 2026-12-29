@@ -16,12 +16,12 @@ use tracing::{Level, Span};
 use uuid::Uuid;
 
 use crate::auth0::Auth0RequestJsonArray;
-use crate::service::{PersistError, Persister};
+use crate::service::{IntakeError, Intaker};
 use crate::web::auth::auth;
 
 /// Setup Persist server router
 pub fn setup_persist_router(
-    service: Arc<impl Persister>,
+    service: Arc<impl Intaker>,
     apikey: Option<Arc<String>>,
 ) -> axum::Router {
     Router::new()
@@ -60,18 +60,18 @@ pub fn setup_persist_router(
 
 /// Handler for POST requests with JSON payload giving logging events to be persisted.
 async fn post_persist_logs(
-    State(service): State<Arc<impl Persister>>,
+    State(service): State<Arc<impl Intaker>>,
     Json(payload): Json<Auth0RequestJsonArray>,
-) -> Result<StatusCode, PersistError> {
+) -> Result<StatusCode, IntakeError> {
     service.persist(payload).await?;
     Ok(StatusCode::OK)
 }
 
-impl IntoResponse for PersistError {
+impl IntoResponse for IntakeError {
     fn into_response(self) -> Response {
         let status_code = match self {
-            PersistError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-            PersistError::StorageUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            IntakeError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            IntakeError::StorageUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         };
         status_code.into_response()
     }
@@ -80,17 +80,17 @@ impl IntoResponse for PersistError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::service::PersistError;
+    use crate::service::IntakeError;
     use axum::http;
     use serde_json::json;
     use tower::ServiceExt;
 
     /// Persister service for testing. Always returns whatever result we asked it to.
     #[derive(Debug, Clone)]
-    pub struct ResultPersisterService(pub Result<(), PersistError>);
+    pub struct ResultPersisterService(pub Result<(), IntakeError>);
 
-    impl Persister for ResultPersisterService {
-        async fn persist(&self, _log_entries: Auth0RequestJsonArray) -> Result<(), PersistError> {
+    impl Intaker for ResultPersisterService {
+        async fn persist(&self, _log_entries: Auth0RequestJsonArray) -> Result<(), IntakeError> {
             self.0
         }
     }
@@ -139,7 +139,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_post_logs_internal_service_error() {
-        let service = ResultPersisterService(Err(PersistError::Internal));
+        let service = ResultPersisterService(Err(IntakeError::Internal));
 
         let app = setup_persist_router(Arc::new(service), None);
 
@@ -162,7 +162,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_post_logs_unavailable_service_error() {
-        let service = ResultPersisterService(Err(PersistError::StorageUnavailable));
+        let service = ResultPersisterService(Err(IntakeError::StorageUnavailable));
 
         let app = setup_persist_router(Arc::new(service), None);
 

@@ -7,7 +7,7 @@ use tracing::{error, info};
 
 use crate::{
     auth0::Auth0RequestJsonArray,
-    service::{PersistError, Persister},
+    service::{IntakeError, Intaker},
 };
 
 /// Service to publish log entries to an existing Google Cloud Pub/Sub topic.
@@ -16,8 +16,8 @@ pub struct PubSubService {
     pub client: Publisher,
 }
 
-impl Persister for PubSubService {
-    async fn persist(&self, log_entries: Auth0RequestJsonArray) -> Result<(), PersistError> {
+impl Intaker for PubSubService {
+    async fn persist(&self, log_entries: Auth0RequestJsonArray) -> Result<(), IntakeError> {
         let n = log_entries.0.len();
 
         // Publish log entries in the same batch they arrived in.
@@ -29,7 +29,7 @@ impl Persister for PubSubService {
                 // In theory could happen if Serialize for the log entries type fails, or if it contains a map with non-string keys.
                 // Note we're also responding as though it's an internal error as this likely should have been caught when we first parsed the request.
                 error!("error" = ?e, "error serializing log entries into bytes for publication");
-                return Err(PersistError::Internal);
+                return Err(IntakeError::Internal);
             }
         };
 
@@ -44,7 +44,7 @@ impl Persister for PubSubService {
                 // Doesn't feel like the error types here are all the ways this could fail... https://docs.rs/google-cloud-pubsub/latest/google_cloud_pubsub/error/enum.PublishError.html
                 // Let's do what we can...
                 error!("error" = ?e, "error publishing log entries message");
-                Err(PersistError::StorageUnavailable)
+                Err(IntakeError::StorageUnavailable)
             }
         }
     }

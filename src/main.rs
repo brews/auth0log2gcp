@@ -14,7 +14,7 @@ use crate::gcp::Storage;
 use crate::google_pubsub::PubSubService;
 use crate::google_secret_manager::access_apikey;
 use crate::service::Service;
-use crate::web::{HttpServer, parse::HttpParseServer, persist::setup_persist_router};
+use crate::web::{HttpServer, intake::setup_persist_router, parse::HttpParseServer};
 
 use clap::Parser;
 use google_cloud_gax::retry_policy::{Aip194Strict, RetryPolicyExt};
