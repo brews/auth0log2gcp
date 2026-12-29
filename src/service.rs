@@ -2,8 +2,29 @@
 
 // It may not be worth having this extra layer of abstraction (service) here...
 
+use crate::auth0::Auth0RequestJsonArray;
 use crate::core::ParsedLogs;
 use crate::gcp::Storage;
+
+/// Thing that persists raw log entries to some external service, storage, or buffer.
+pub trait Intaker: Clone + Send + Sync + 'static {
+    /// Persist payload of raw logs.
+    fn persist(
+        &self,
+        log_entries: Auth0RequestJsonArray,
+    ) -> impl Future<Output = Result<(), IntakeError>> + Send;
+}
+
+/// Errors encountered while persisting log entries.
+///
+/// These allow the webserver to respond with a relevant status code without leaking internal implementation details.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntakeError {
+    /// Our application errored interally and was unable to recover.
+    Internal,
+    /// External storage errored or is unavailable.
+    StorageUnavailable,
+}
 
 /// Trait for thing that ingests raw log entries.
 pub trait Ingester: Clone + Send + Sync + 'static {
@@ -42,32 +63,6 @@ impl Ingester for Service {
     async fn ingest<T: Into<ParsedLogs> + Send>(&self, payload: T) -> Result<(), IngestError> {
         let parsed_logs: ParsedLogs = payload.into();
         self.storage.write(parsed_logs).await?;
-        Ok(())
-    }
-}
-
-/// Service for testing that always returns Err after ingesting logs.
-#[cfg(test)]
-#[derive(Debug, Clone)]
-pub struct TestErrService(pub IngestError);
-
-#[cfg(test)]
-impl Ingester for TestErrService {
-    /// Ingest logs stream payload and always return an error.
-    async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
-        Err(self.0)
-    }
-}
-
-/// Service for testing that always returns Ok after ingesting logs.
-#[cfg(test)]
-#[derive(Debug, Clone)]
-pub struct TestOkService();
-
-#[cfg(test)]
-impl Ingester for TestOkService {
-    /// Ingest logs stream payload and always return Ok.
-    async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
         Ok(())
     }
 }

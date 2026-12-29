@@ -1,4 +1,8 @@
 //! Web server logic.
+mod auth;
+pub mod intake;
+pub mod parse;
+mod signal;
 
 use std::{sync::Arc, time::Duration};
 
@@ -8,18 +12,20 @@ use axum::{
     body::Body,
     extract::{Request, State},
     http::StatusCode,
-    middleware::{self, Next},
+    middleware::{self},
     response::Response,
     routing::{get, post},
 };
 use tokio::net::TcpListener;
 use tower_http::{timeout::TimeoutLayer, trace::TraceLayer};
-use tracing::{Level, Span, debug, info};
+use tracing::{Level, Span, info};
 use uuid::Uuid;
 
 use crate::{
     auth0::Auth0RequestJsonArray,
     service::{IngestError, Ingester},
+    web::auth::auth,
+    web::signal::shutdown_signal,
 };
 
 /// Application web server.
@@ -134,75 +140,39 @@ async fn get_ready() -> StatusCode {
     StatusCode::OK
 }
 
-/// Middleware to screen access to routes based on key in authorization header.
-async fn auth(
-    State(apikey): State<Option<Arc<String>>>,
-    req: Request,
-    next: Next,
-) -> Result<Response, StatusCode> {
-    // Get apikey from app state, return early if None, because then app isn't doing auth.
-    let stored_apikey = match apikey.as_ref() {
-        Some(k) => k.as_str(),
-        None => {
-            debug!("no apikey set, skipping request auth check");
-            return Ok(next.run(req).await);
-        }
-    };
-
-    // Get api key from request header, or bounce as unauthorized.
-    let auth_header = req
-        .headers()
-        .get("x-apikey")
-        .and_then(|header| header.to_str().ok());
-    let auth_header = if let Some(auth_header) = auth_header {
-        auth_header
-    } else {
-        return Err(StatusCode::UNAUTHORIZED);
-    };
-
-    // Check request header against valid key.
-    if auth_header == stored_apikey {
-        Ok(next.run(req).await)
-    } else {
-        Err(StatusCode::UNAUTHORIZED)
-    }
-}
-
-/// Hook so server can gracefully handle shutdown signals.
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install terminate signal handler")
-            .recv()
-            .await;
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
-}
-
 #[cfg(test)]
 mod tests {
+
     use super::*;
-    use crate::service::{TestErrService, TestOkService};
+    use crate::core::ParsedLogs;
     use axum::{
         body::Body,
         http::{self, Request},
     };
     use serde_json::json;
     use tower::ServiceExt;
+
+    /// Service for testing that always returns Err after ingesting logs.
+    #[derive(Debug, Clone)]
+    pub struct TestErrService(pub IngestError);
+
+    impl Ingester for TestErrService {
+        /// Ingest logs stream payload and always return an error.
+        async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
+            Err(self.0)
+        }
+    }
+
+    /// Service for testing that always returns Ok after ingesting logs.
+    #[derive(Debug, Clone)]
+    pub struct TestOkService();
+
+    impl Ingester for TestOkService {
+        /// Ingest logs stream payload and always return Ok.
+        async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
+            Ok(())
+        }
+    }
 
     // #[tokio::test]
     // async fn route_ok_on_post_to_root() {
