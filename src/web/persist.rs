@@ -80,10 +80,20 @@ impl IntoResponse for PersistError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::service::{PersistError, ResultPersisterService};
+    use crate::service::PersistError;
     use axum::http;
     use serde_json::json;
     use tower::ServiceExt;
+
+    /// Persister service for testing. Always returns whatever result we asked it to.
+    #[derive(Debug, Clone)]
+    pub struct ResultPersisterService(pub Result<(), PersistError>);
+
+    impl Persister for ResultPersisterService {
+        async fn persist(&self, _log_entries: Auth0RequestJsonArray) -> Result<(), PersistError> {
+            self.0
+        }
+    }
 
     #[tokio::test]
     async fn test_basic_post_logs_persist_service_success() {

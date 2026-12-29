@@ -142,14 +142,37 @@ async fn get_ready() -> StatusCode {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
-    use crate::service::{TestErrService, TestOkService};
+    use crate::core::ParsedLogs;
     use axum::{
         body::Body,
         http::{self, Request},
     };
     use serde_json::json;
     use tower::ServiceExt;
+
+    /// Service for testing that always returns Err after ingesting logs.
+    #[derive(Debug, Clone)]
+    pub struct TestErrService(pub IngestError);
+
+    impl Ingester for TestErrService {
+        /// Ingest logs stream payload and always return an error.
+        async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
+            Err(self.0)
+        }
+    }
+
+    /// Service for testing that always returns Ok after ingesting logs.
+    #[derive(Debug, Clone)]
+    pub struct TestOkService();
+
+    impl Ingester for TestOkService {
+        /// Ingest logs stream payload and always return Ok.
+        async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
+            Ok(())
+        }
+    }
 
     // #[tokio::test]
     // async fn route_ok_on_post_to_root() {

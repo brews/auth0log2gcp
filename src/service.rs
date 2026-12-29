@@ -15,18 +15,6 @@ pub trait Persister: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), PersistError>> + Send;
 }
 
-/// Persister service for testing. Always returns whatever result we asked it to.
-#[cfg(test)]
-#[derive(Debug, Clone)]
-pub struct ResultPersisterService(pub Result<(), PersistError>);
-
-#[cfg(test)]
-impl Persister for ResultPersisterService {
-    async fn persist(&self, _log_entries: Auth0RequestJsonArray) -> Result<(), PersistError> {
-        self.0
-    }
-}
-
 /// Errors encountered while persisting log entries.
 ///
 /// These allow the webserver to respond with a relevant status code without leaking internal implementation details.
@@ -75,32 +63,6 @@ impl Ingester for Service {
     async fn ingest<T: Into<ParsedLogs> + Send>(&self, payload: T) -> Result<(), IngestError> {
         let parsed_logs: ParsedLogs = payload.into();
         self.storage.write(parsed_logs).await?;
-        Ok(())
-    }
-}
-
-/// Service for testing that always returns Err after ingesting logs.
-#[cfg(test)]
-#[derive(Debug, Clone)]
-pub struct TestErrService(pub IngestError);
-
-#[cfg(test)]
-impl Ingester for TestErrService {
-    /// Ingest logs stream payload and always return an error.
-    async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
-        Err(self.0)
-    }
-}
-
-/// Service for testing that always returns Ok after ingesting logs.
-#[cfg(test)]
-#[derive(Debug, Clone)]
-pub struct TestOkService();
-
-#[cfg(test)]
-impl Ingester for TestOkService {
-    /// Ingest logs stream payload and always return Ok.
-    async fn ingest<T: Into<ParsedLogs> + Send>(&self, _payload: T) -> Result<(), IngestError> {
         Ok(())
     }
 }
