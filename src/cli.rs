@@ -55,6 +55,9 @@ pub struct IntakeArgs {
     /// Key to check for in request headers under the "x-apikey" field. No auth is used if this is not set.
     #[arg(long, conflicts_with = "apikey_secret", env = "AUTH0LOG2GCP_APIKEY")]
     pub apikey: Option<String>,
+    /// Host of Pub/Sub emulator. Use emulator for local development instead of Google Cloud Pub/Sub service.
+    #[arg(env = "PUBSUB_EMULATOR_HOST")]
+    pub pubsub_emulator_host: Option<String>,
 }
 
 #[derive(Args)]

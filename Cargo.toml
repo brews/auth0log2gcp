@@ -10,6 +10,7 @@ base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dotenvy = "0.15.7"
 google-cloud-api = "1.8.0"
+google-cloud-auth = "1.20.0"
 google-cloud-gax = "1.15.0"
 google-cloud-logging-v2 = "1.15.0"
 google-cloud-pubsub = "1.9.0"
