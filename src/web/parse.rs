@@ -9,7 +9,7 @@ use axum::{
     extract::{Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Deserializer};
@@ -19,9 +19,9 @@ use tower_http::{timeout::TimeoutLayer, trace::TraceLayer};
 use tracing::{Level, Span, info};
 use uuid::Uuid;
 
-use crate::auth0::Auth0RequestJsonArray;
 use crate::service::{IngestError, Ingester};
 use crate::web::signal::shutdown_signal;
+use crate::{auth0::Auth0RequestJsonArray, web::get_ready};
 
 /// Application web server.
 pub struct HttpParseServer {
@@ -71,6 +71,7 @@ fn setup_parse_router(service: Arc<impl Ingester>) -> axum::Router {
     // Keeping this as a separate function to make testing easier.
     Router::new()
         .route("/parse_logs", post(post_parse_logs))
+        .route("/ready", get(get_ready))
         .layer(
             // Adds a tracing layer so logged messages include a unique "request ID", also logs and times all server responses.
             TraceLayer::new_for_http()
@@ -397,5 +398,24 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn test_ready_endpoint_basics() {
+        let service = TestOkService();
+        let app = setup_parse_router(Arc::new(service));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method(http::Method::GET)
+                    .uri("/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
     }
 }

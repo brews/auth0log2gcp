@@ -9,15 +9,15 @@ use axum::{
     http::StatusCode,
     middleware::{self},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use tower_http::{timeout::TimeoutLayer, trace::TraceLayer};
 use tracing::{Level, Span};
 use uuid::Uuid;
 
-use crate::auth0::Auth0RequestJsonArray;
 use crate::service::{IntakeError, Intaker};
 use crate::web::auth::auth;
+use crate::{auth0::Auth0RequestJsonArray, web::get_ready};
 
 /// Setup Persist server router
 pub fn setup_persist_router(
@@ -27,6 +27,7 @@ pub fn setup_persist_router(
     Router::new()
         .route("/logs", post(post_persist_logs))
         .layer(middleware::from_fn_with_state(apikey, auth))
+        .route("/ready", get(get_ready))
         .layer(
             // Adds a tracing layer so logged messages include a unique "request ID", also logs and times all server responses.
             TraceLayer::new_for_http()
@@ -246,6 +247,45 @@ mod tests {
                     .body(Body::from(
                         serde_json::to_vec(&json!([{"data": "some valid json"}])).unwrap(),
                     ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_ready_endpoint_basics() {
+        let service = ResultPersisterService(Ok(()));
+        let app = setup_persist_router(Arc::new(service), None);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method(http::Method::GET)
+                    .uri("/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_ready_endpoint_unprotected_by_apikey() {
+        let service = ResultPersisterService(Ok(()));
+        let apikey = String::from("ThisIsAnApiKey");
+        let app = setup_persist_router(Arc::new(service), Some(Arc::new(apikey.clone())));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method(http::Method::GET)
+                    .uri("/ready")
+                    .body(Body::empty())
                     .unwrap(),
             )
             .await
