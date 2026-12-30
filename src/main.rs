@@ -52,7 +52,11 @@ async fn main() -> anyhow::Result<()> {
         Some(subcommand) => match subcommand {
             Commands::Intake(subcommand_args) => {
                 let topic_name = subcommand_args.topic_name;
-                info!(topic_name = &topic_name, "using Pub/Sub topic");
+
+                info!(
+                    topic_name = &topic_name,
+                    "publishing log entries to Pub/Sub"
+                );
 
                 let client = match subcommand_args.pubsub_emulator_host {
                     None => {
