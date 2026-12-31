@@ -6,6 +6,85 @@ use tracing::warn;
 
 use crate::core::{JsonObject, ParsedLog, ParsedLogs};
 
+/// Auth0 log entries
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(untagged)]
+pub enum Auth0LogEntries {
+    JsonArray(Auth0RequestJsonArray),
+    JsonObject(Auth0RequestJsonObject),
+}
+
+impl Auth0LogEntries {
+    /// Returns the number of log entries.
+    pub fn len(&self) -> usize {
+        match self {
+            Auth0LogEntries::JsonArray(x) => x.0.len(),
+            Auth0LogEntries::JsonObject(x) => x.logs.len(),
+        }
+    }
+}
+
+impl TryFrom<Auth0LogEntries> for Bytes {
+    type Error = serde_json::Error;
+
+    fn try_from(item: Auth0LogEntries) -> Result<Self, Self::Error> {
+        match item {
+            Auth0LogEntries::JsonArray(x) => Self::try_from(x),
+            Auth0LogEntries::JsonObject(x) => Self::try_from(x),
+        }
+    }
+}
+
+impl From<Auth0LogEntries> for ParsedLogs {
+    fn from(item: Auth0LogEntries) -> Self {
+        match item {
+            Auth0LogEntries::JsonArray(x) => Self::from(x),
+            Auth0LogEntries::JsonObject(x) => Self::from(x),
+        }
+    }
+}
+
+impl IntoIterator for Auth0LogEntries {
+    type Item = Auth0RequestLogEntry;
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        match self {
+            Auth0LogEntries::JsonArray(x) => x.into_iter(),
+            Auth0LogEntries::JsonObject(x) => x.into_iter(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+pub struct Auth0RequestJsonObject {
+    logs: Vec<Auth0RequestLogEntry>,
+}
+
+impl TryFrom<Auth0RequestJsonObject> for Bytes {
+    type Error = serde_json::Error;
+
+    fn try_from(item: Auth0RequestJsonObject) -> Result<Self, Self::Error> {
+        let item_vec = serde_json::to_vec(&item)?;
+        Ok(Bytes::from(item_vec))
+    }
+}
+
+impl From<Auth0RequestJsonObject> for ParsedLogs {
+    fn from(item: Auth0RequestJsonObject) -> Self {
+        ParsedLogs(item.logs.into_iter().map(ParsedLog::from).collect())
+    }
+}
+
+impl IntoIterator for Auth0RequestJsonObject {
+    type Item = Auth0RequestLogEntry;
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.logs.into_iter()
+    }
+}
+
 /// Valid JSON array holding multiple JSON objects that represent unparsed log entries from Auth0.
 ///
 /// Auth0 log streaming can stream log events to be in different formats. This is specifically the JSON-array flavor.
@@ -168,6 +247,60 @@ mod tests {
     }
 
     #[test]
+    fn test_auth0logentries_requestjsonarray_len() {
+        let payload_str: &str = r#"[{
+          "log_id": "example-log-id-12345",
+          "data": {
+            "date": "2025-06-03T19:08:26.548Z",
+            "type": "example_event",
+            "description": "Example event description",
+            "client_id": "client-123",
+            "client_name": "Example Client",
+            "user_id": "user-456",
+            "ip": "54.184.241.96",
+            "log_id": "log-789",
+            "details": {
+              "first_name": "YlDIX7A97iyfUXTq",
+              "last_name": "vX7026eIrLNFdaUp",
+              "email": "ihRyBsWs7dfXafOB",
+              "phone": "eW5DRBsFcL6rVzlW",
+              "address": "v6WTS2PzZ4mXBACW",
+              "username": "4URqCsQVDlh9jIsV"
+            }
+          }
+        }, {}]"#;
+        let log_entries: Auth0LogEntries = serde_json::from_str(payload_str).unwrap();
+        assert_eq!(log_entries.len(), 2)
+    }
+
+    #[test]
+    fn test_auth0logentries_requestjsonobject_len() {
+        let payload_str: &str = r#"{"logs":[{
+          "log_id": "example-log-id-12345",
+          "data": {
+            "date": "2025-06-03T19:08:26.548Z",
+            "type": "example_event",
+            "description": "Example event description",
+            "client_id": "client-123",
+            "client_name": "Example Client",
+            "user_id": "user-456",
+            "ip": "54.184.241.96",
+            "log_id": "log-789",
+            "details": {
+              "first_name": "YlDIX7A97iyfUXTq",
+              "last_name": "vX7026eIrLNFdaUp",
+              "email": "ihRyBsWs7dfXafOB",
+              "phone": "eW5DRBsFcL6rVzlW",
+              "address": "v6WTS2PzZ4mXBACW",
+              "username": "4URqCsQVDlh9jIsV"
+            }
+          }
+        }, {}]}"#;
+        let log_entries: Auth0LogEntries = serde_json::from_str(payload_str).unwrap();
+        assert_eq!(log_entries.len(), 2)
+    }
+
+    #[test]
     fn test_requestjsonarray_into_parsedlogs() {
         // Payload has two log objects: one with all the fields, another with no fields.
         let payload_str: &str = r#"[{
@@ -213,7 +346,66 @@ mod tests {
         let expected = ParsedLogs(parsedlogs);
 
         // Input is JSON array we'd expect in the body of a request from auth0.
-        let input_json_array: Auth0RequestJsonArray = serde_json::from_str(payload_str).unwrap();
+        let input_json_array: Auth0LogEntries = serde_json::from_str(payload_str).unwrap();
+        let actual = ParsedLogs::from(input_json_array);
+
+        assert_eq!(actual, expected)
+    }
+
+    #[test]
+    fn test_requestjsonobject_into_parsedlogs() {
+        // Payload has two log objects: one with all the fields, another with no fields.
+        // This format is like Auth0's when using "JSON object" requests.
+        let payload_str: &str = r#"{"logs":[{
+          "log_id": "example-log-id-12345",
+          "data": {
+            "date": "2025-06-03T19:08:26.548Z",
+            "type": "example_event",
+            "description": "Example event description",
+            "client_id": "client-123",
+            "client_name": "Example Client",
+            "user_id": "user-456",
+            "ip": "54.184.241.96",
+            "log_id": "log-789",
+            "details": {
+              "first_name": "YlDIX7A97iyfUXTq",
+              "last_name": "vX7026eIrLNFdaUp",
+              "email": "ihRyBsWs7dfXafOB",
+              "phone": "eW5DRBsFcL6rVzlW",
+              "address": "v6WTS2PzZ4mXBACW",
+              "username": "4URqCsQVDlh9jIsV"
+            }
+          }
+        }, {}]}"#;
+
+        // Manually creating the expected ParsedLogs output.
+        // First, it needs to be valid JSON -- we get this by turning the payload str into `serde_json::Value`.
+        let expected_json_object: serde_json::Value = serde_json::from_str(payload_str).unwrap();
+        // Need to define the guts of the JSON as a vector here because we can't do it below when we instantiate the proper `ParsedLogs` output we expect.
+        let parsedlogs = vec![
+            ParsedLog {
+                log_type: Some(String::from("example_event")),
+                log_id: Some(String::from("example-log-id-12345")),
+                timestamp: Some(String::from("2025-06-03T19:08:26.548Z")),
+                payload: expected_json_object["logs"][0]
+                    .as_object()
+                    .unwrap()
+                    .to_owned(),
+            },
+            ParsedLog {
+                log_type: None,
+                log_id: None,
+                timestamp: None,
+                payload: expected_json_object["logs"][1]
+                    .as_object()
+                    .unwrap()
+                    .to_owned(),
+            },
+        ];
+        let expected = ParsedLogs(parsedlogs);
+
+        // Input is JSON array we'd expect in the body of a request from auth0.
+        let input_json_array: Auth0LogEntries = serde_json::from_str(payload_str).unwrap();
         let actual = ParsedLogs::from(input_json_array);
 
         assert_eq!(actual, expected)
@@ -233,6 +425,41 @@ mod tests {
     }
 
     #[test]
+    fn test_partial_struc_hydration_without_date() {
+        // Note, we're missing the date field...
+        let payload_str: &str = r#"{
+          "log_id": "example-log-id-12345",
+          "data": {
+            "type": "example_event",
+            "description": "Example event description",
+            "client_id": "client-123",
+            "client_name": "Example Client",
+            "user_id": "user-456",
+            "ip": "54.184.241.96",
+            "log_id": "log-789",
+            "details": {
+              "first_name": "YlDIX7A97iyfUXTq",
+              "last_name": "vX7026eIrLNFdaUp",
+              "email": "ihRyBsWs7dfXafOB",
+              "phone": "eW5DRBsFcL6rVzlW",
+              "address": "v6WTS2PzZ4mXBACW",
+              "username": "4URqCsQVDlh9jIsV"
+            }
+          }
+        }"#;
+
+        let expected = LogRequest {
+            log_id: Some(String::from("example-log-id-12345")),
+            data: Some(LogRequestData {
+                log_type: Some(String::from("example_event")),
+                date: None,
+            }),
+        };
+        let actual: LogRequest = serde_json::from_str(payload_str).unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_partial_struc_hydration_on_bad_payload() {
         let expected = LogRequest {
             log_id: None,
@@ -243,5 +470,67 @@ mod tests {
         };
         let actual: LogRequest = serde_json::from_str(BAD_PAYLOAD).unwrap();
         assert_eq!(actual, expected)
+    }
+
+    #[test]
+    fn test_auth0request_from_array_bytes() {
+        let payload_str = r#"[{"foo":"bar"}]"#;
+        let expected = payload_str.as_bytes();
+
+        let log_entries: Auth0LogEntries = serde_json::from_str(payload_str).unwrap();
+        let actual = Bytes::try_from(log_entries).unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_auth0request_from_object_bytes() {
+        let payload_str = r#"{"logs":[{"foo":"bar"}]}"#;
+        let expected = payload_str.as_bytes();
+
+        let log_entries: Auth0LogEntries = serde_json::from_str(payload_str).unwrap();
+        let actual = Bytes::try_from(log_entries).unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_auth0request_array_into_iter() {
+        let payload_str = r#"[{"foo":"bar"},{"bar":"foo"}]"#;
+        let log_entries: Auth0LogEntries = serde_json::from_str(payload_str).unwrap();
+        let mut iter = log_entries.into_iter();
+
+        assert_eq!(
+            iter.next(),
+            Some(Auth0RequestLogEntry(
+                serde_json::from_str(r#"{"foo": "bar"}"#).unwrap()
+            ))
+        );
+        assert_eq!(
+            iter.next(),
+            Some(Auth0RequestLogEntry(
+                serde_json::from_str(r#"{"bar": "foo"}"#).unwrap()
+            ))
+        );
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn test_auth0request_object_into_iter() {
+        let payload_str = r#"{"logs":[{"foo":"bar"},{"bar":"foo"}]}"#;
+        let log_entries: Auth0LogEntries = serde_json::from_str(payload_str).unwrap();
+        let mut iter = log_entries.into_iter();
+
+        assert_eq!(
+            iter.next(),
+            Some(Auth0RequestLogEntry(
+                serde_json::from_str(r#"{"foo": "bar"}"#).unwrap()
+            ))
+        );
+        assert_eq!(
+            iter.next(),
+            Some(Auth0RequestLogEntry(
+                serde_json::from_str(r#"{"bar": "foo"}"#).unwrap()
+            ))
+        );
+        assert_eq!(iter.next(), None);
     }
 }

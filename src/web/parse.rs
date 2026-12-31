@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::service::{IngestError, Ingester};
 use crate::web::signal::shutdown_signal;
-use crate::{auth0::Auth0RequestJsonArray, web::get_ready};
+use crate::{auth0::Auth0LogEntries, web::get_ready};
 
 /// Application web server.
 pub struct HttpParseServer {
@@ -123,7 +123,7 @@ struct PubSubRequest {
 #[derive(Deserialize, PartialEq, Debug)]
 struct PubSubMessage {
     #[serde_as(as = "Base64Json")]
-    data: Auth0RequestJsonArray,
+    data: Auth0LogEntries,
 }
 
 // /// A single logged event within Auth0's JSON request.
@@ -133,8 +133,8 @@ struct PubSubMessage {
 struct Base64Json;
 
 // Wouldn't need to do this if the data was serde_json::Value, but it needs to be JSON objects to be put into logging service entry data payload.
-impl<'de> DeserializeAs<'de, Auth0RequestJsonArray> for Base64Json {
-    fn deserialize_as<D>(deserializer: D) -> Result<Auth0RequestJsonArray, D::Error>
+impl<'de> DeserializeAs<'de, Auth0LogEntries> for Base64Json {
+    fn deserialize_as<D>(deserializer: D) -> Result<Auth0LogEntries, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn test_basic_deserialize_pubsub_request() {
         let str_payload: &str = r#"[{"foo": "bar"}]"#;
-        let data: Auth0RequestJsonArray = serde_json::from_str(str_payload).unwrap();
+        let data: Auth0LogEntries = serde_json::from_str(str_payload).unwrap();
         let expected = PubSubRequest {
             message: PubSubMessage { data },
         };

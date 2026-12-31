@@ -22,7 +22,7 @@ use tracing::{Level, Span, info};
 use uuid::Uuid;
 
 use crate::{
-    auth0::Auth0RequestJsonArray,
+    auth0::Auth0LogEntries,
     service::{IngestError, Ingester},
     web::auth::auth,
     web::signal::shutdown_signal,
@@ -119,7 +119,7 @@ fn setup_router(service: Arc<impl Ingester>, apikey: Option<Arc<String>>) -> axu
 /// Handler for POST requests with JSON payload giving logging events to be digested.
 async fn post_logs(
     State(service): State<Arc<impl Ingester>>,
-    Json(payload): Json<Auth0RequestJsonArray>,
+    Json(payload): Json<Auth0LogEntries>,
 ) -> StatusCode {
     // Confirm ingestion was successful before responding with success or error.
     let ingestion_result = service.ingest(payload).await;
