@@ -15,9 +15,12 @@ use tower_http::{timeout::TimeoutLayer, trace::TraceLayer};
 use tracing::{Level, Span};
 use uuid::Uuid;
 
-use crate::service::{IntakeError, Intaker};
 use crate::web::auth::auth;
-use crate::{auth0::Auth0RequestJsonArray, web::get_ready};
+use crate::{
+    auth0::Auth0LogEntries,
+    service::{IntakeError, Intaker},
+    web::get_ready,
+};
 
 /// Setup Persist server router
 pub fn setup_persist_router(
@@ -62,7 +65,7 @@ pub fn setup_persist_router(
 /// Handler for POST requests with JSON payload giving logging events to be persisted.
 async fn post_persist_logs(
     State(service): State<Arc<impl Intaker>>,
-    Json(payload): Json<Auth0RequestJsonArray>,
+    Json(payload): Json<Auth0LogEntries>,
 ) -> Result<StatusCode, IntakeError> {
     service.persist(payload).await?;
     Ok(StatusCode::OK)
@@ -91,7 +94,7 @@ mod tests {
     pub struct ResultPersisterService(pub Result<(), IntakeError>);
 
     impl Intaker for ResultPersisterService {
-        async fn persist(&self, _log_entries: Auth0RequestJsonArray) -> Result<(), IntakeError> {
+        async fn persist(&self, _log_entries: Auth0LogEntries) -> Result<(), IntakeError> {
             self.0
         }
     }

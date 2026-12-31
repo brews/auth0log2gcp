@@ -6,7 +6,7 @@ use google_cloud_pubsub::model::Message;
 use tracing::{error, info};
 
 use crate::{
-    auth0::Auth0RequestJsonArray,
+    auth0::Auth0LogEntries,
     service::{IntakeError, Intaker},
 };
 
@@ -17,8 +17,8 @@ pub struct PubSubService {
 }
 
 impl Intaker for PubSubService {
-    async fn persist(&self, log_entries: Auth0RequestJsonArray) -> Result<(), IntakeError> {
-        let n = log_entries.0.len();
+    async fn persist(&self, log_entries: Auth0LogEntries) -> Result<(), IntakeError> {
+        let n = log_entries.len();
 
         // Publish log entries in the same batch they arrived in.
         let entries_bytes_result = Bytes::try_from(log_entries);

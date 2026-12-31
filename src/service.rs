@@ -2,7 +2,7 @@
 
 // It may not be worth having this extra layer of abstraction (service) here...
 
-use crate::auth0::Auth0RequestJsonArray;
+use crate::auth0::Auth0LogEntries;
 use crate::core::ParsedLogs;
 use crate::gcp::Storage;
 
@@ -11,7 +11,7 @@ pub trait Intaker: Clone + Send + Sync + 'static {
     /// Persist payload of raw logs.
     fn persist(
         &self,
-        log_entries: Auth0RequestJsonArray,
+        log_entries: Auth0LogEntries,
     ) -> impl Future<Output = Result<(), IntakeError>> + Send;
 }
 
